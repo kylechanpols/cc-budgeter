@@ -1,0 +1,36 @@
+{
+  "chase_checking": {
+    "bank_name": "Chase",
+    "file_type": "csv",
+    "csv": {
+      "date_column": "Posting Date",
+      "description_column": "Description",
+      "amount_column": "Amount",
+      "date_format": "%m/%d/%Y",
+      "amount_sign_convention": "negative_is_debit",
+      "skip_header_rows": 0,
+      "delimiter": ","
+    }
+  },
+  "bofa_savings": {
+    "bank_name": "Bank of America",
+    "file_type": "csv",
+    "csv": {
+      "date_column": "Date",
+      "description_column": "Description",
+      "amount_column": "Amount",
+      "date_format": "%m/%d/%Y",
+      "amount_sign_convention": "negative_is_debit",
+      "skip_header_rows": 0,
+      "delimiter": ","
+    }
+  },
+  "amex_cc": {
+    "bank_name": "American Express",
+    "file_type": "pdf",
+    "pdf": {
+      "date_format": "%m/%d/%y",
+      "amount_sign_convention": "positive_is_debit"
+    }
+  }
+}
