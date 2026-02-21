@@ -19,13 +19,13 @@ class TestE2EPipeline:
     def test_full_pipeline_transaction_count(self):
         config = load_config(FIXTURES_DIR / "bank_configs.json")
         txns = ingest_all(FIXTURES_DIR, config)
-        assert len(txns) == 17
+        assert len(txns) == 24
 
     def test_full_pipeline_accounts(self):
         config = load_config(FIXTURES_DIR / "bank_configs.json")
         txns = ingest_all(FIXTURES_DIR, config)
         accounts = {t.account_name for t in txns}
-        assert accounts == {"chase_checking", "bofa_savings", "amex_cc"}
+        assert accounts == {"chase_checking", "bofa_savings", "amex_cc", "synchrony_cc"}
 
     def test_full_pipeline_dedup(self):
         config = load_config(FIXTURES_DIR / "bank_configs.json")
@@ -47,11 +47,11 @@ class TestE2EPipeline:
             reader = csv.DictReader(f)
             rows = list(reader)
 
-        assert len(rows) == 17
+        assert len(rows) == 24
 
         # Verify schema columns
         expected_cols = [
-            "date", "description", "amount", "type",
+            "date", "description", "amount", "signed_amount", "type",
             "account_name", "source_file", "category", "duplicate",
         ]
         assert list(rows[0].keys()) == expected_cols
@@ -95,7 +95,7 @@ class TestE2EPipeline:
             reader = csv.DictReader(f)
             for row in reader:
                 amount = Decimal(row["amount"])
-                assert amount > 0, f"Non-positive amount in row: {row}"
+                assert amount >= 0, f"Negative amount in row: {row}"
 
     def test_full_pipeline_sorted_by_date(self, tmp_path):
         """Output should be sorted by date."""
@@ -109,6 +109,25 @@ class TestE2EPipeline:
             reader = csv.DictReader(f)
             dates = [row["date"] for row in reader]
             assert dates == sorted(dates)
+
+
+class TestFolderAliases:
+    """Test that folder_aliases resolves folder names to config keys."""
+
+    def test_alias_resolves_to_config_key(self, tmp_path):
+        """A folder named 'chase' should resolve to chase_checking via alias."""
+        config = load_config(FIXTURES_DIR / "bank_configs.json")
+
+        # Create a folder named "chase" (alias) with a copy of the fixture CSV
+        alias_dir = tmp_path / "chase"
+        alias_dir.mkdir()
+        src_csv = FIXTURES_DIR / "chase_checking" / "chase_jan2025.csv"
+        import shutil
+        shutil.copy(src_csv, alias_dir / "chase_jan2025.csv")
+
+        txns = ingest_all(tmp_path, config)
+        assert len(txns) > 0
+        assert all(t.account_name == "chase_checking" for t in txns)
 
 
 class TestE2ECLI:

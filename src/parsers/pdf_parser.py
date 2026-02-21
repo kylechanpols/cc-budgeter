@@ -1,5 +1,6 @@
 import logging
 import re
+from datetime import date as date_type
 from pathlib import Path
 
 import pdfplumber
@@ -7,9 +8,24 @@ import pdfplumber
 from src.models import Transaction
 from src.parsers.base import BaseParser
 from src.utils.amount_utils import classify_transaction, parse_amount
-from src.utils.date_utils import parse_date
+from src.utils.date_utils import (
+    extract_statement_end_date,
+    infer_year_for_date,
+    parse_date,
+)
 
 logger = logging.getLogger(__name__)
+
+# Default regex for simple PDFs: DATE DESCRIPTION AMOUNT
+_DEFAULT_PATTERN = re.compile(
+    r"(\d{1,2}/\d{1,2}(?:/\d{2,4})?)"  # date
+    r"\s+"
+    r"(.+?)"  # description (non-greedy)
+    r"\s+"
+    r"(-?\$?[\d,]+\.\d{2})"  # amount
+    r"\s*$",  # end of line
+    re.MULTILINE,
+)
 
 
 class PdfParser(BaseParser):
@@ -31,14 +47,21 @@ class PdfParser(BaseParser):
                     )
                     return []
 
-                # Try table extraction first, fall back to text extraction
-                transactions = self._extract_from_tables(
-                    pdf, file_path, account_name, pdf_cfg, date_fmt, sign_convention
-                )
-                if not transactions:
+                prefer_text = pdf_cfg.get("prefer_text_extraction", False)
+
+                if prefer_text:
                     transactions = self._extract_from_text(
                         pdf, file_path, account_name, pdf_cfg, date_fmt, sign_convention
                     )
+                else:
+                    # Try table extraction first, fall back to text extraction
+                    transactions = self._extract_from_tables(
+                        pdf, file_path, account_name, pdf_cfg, date_fmt, sign_convention
+                    )
+                    if not transactions:
+                        transactions = self._extract_from_text(
+                            pdf, file_path, account_name, pdf_cfg, date_fmt, sign_convention
+                        )
 
         except Exception as e:
             logger.warning("Failed to parse PDF %s: %s", file_path, e)
@@ -169,19 +192,26 @@ class PdfParser(BaseParser):
         date_fmt: str,
         sign_convention: str,
     ) -> list[Transaction]:
-        """Fallback: extract transactions using regex on extracted text."""
+        """Extract transactions using regex on extracted text.
+
+        Supports two modes:
+        - Custom pattern: uses named groups (?P<date>), (?P<description>), (?P<amount>)
+          from config's `transaction_pattern`
+        - Default pattern: uses positional groups for simple DATE DESCRIPTION AMOUNT lines
+        """
         transactions: list[Transaction] = []
-        # Pattern: date, description, amount (with optional sign/currency)
-        # Matches lines like: "01/15/25  STARBUCKS COFFEE  $5.75"
-        pattern = re.compile(
-            r"(\d{1,2}/\d{1,2}(?:/\d{2,4})?)"  # date
-            r"\s+"
-            r"(.+?)"  # description (non-greedy)
-            r"\s+"
-            r"(-?\$?[\d,]+\.\d{2})"  # amount
-            r"\s*$",  # end of line
-            re.MULTILINE,
-        )
+
+        # Determine which regex to use
+        custom_pattern_str = pdf_cfg.get("transaction_pattern")
+        if custom_pattern_str:
+            pattern = re.compile(custom_pattern_str, re.MULTILINE)
+            use_named_groups = True
+        else:
+            pattern = _DEFAULT_PATTERN
+            use_named_groups = False
+
+        # Extract statement end date for year inference (if configured)
+        statement_end = self._get_statement_end_date(pdf, pdf_cfg)
 
         for page_num, page in enumerate(pdf.pages, start=1):
             text = page.extract_text()
@@ -189,8 +219,17 @@ class PdfParser(BaseParser):
                 continue
 
             for match in pattern.finditer(text):
-                raw_date, raw_desc, raw_amount = match.groups()
                 try:
+                    if use_named_groups:
+                        raw_date = match.group("date")
+                        raw_desc = match.group("description")
+                        raw_amount = match.group("amount")
+                    else:
+                        raw_date, raw_desc, raw_amount = match.groups()
+
+                    # Infer year if date has no year component
+                    raw_date = self._maybe_add_year(raw_date, statement_end)
+
                     txn_date = parse_date(raw_date, date_fmt)
                     signed_amount = parse_amount(raw_amount)
                     amount, txn_type = classify_transaction(signed_amount, sign_convention)
@@ -208,3 +247,42 @@ class PdfParser(BaseParser):
                     logger.debug("Page %d text match in %s: %s", page_num, file_path, e)
 
         return transactions
+
+    def _get_statement_end_date(
+        self, pdf: pdfplumber.PDF, pdf_cfg: dict
+    ) -> date_type | None:
+        """Extract the statement end date from the PDF if a period pattern is configured."""
+        period_pattern = pdf_cfg.get("statement_period_pattern")
+        if not period_pattern:
+            return None
+
+        pages_text = []
+        for page in pdf.pages:
+            text = page.extract_text()
+            if text:
+                pages_text.append(text)
+
+        try:
+            return extract_statement_end_date(pages_text, period_pattern)
+        except ValueError as e:
+            logger.warning("Could not extract statement period: %s", e)
+            return None
+
+    @staticmethod
+    def _maybe_add_year(raw_date: str, statement_end: date_type | None) -> str:
+        """If the date is MM/DD only and we have a statement end date, add the year."""
+        if statement_end is None:
+            return raw_date
+
+        # Check if date already has a year (contains two slashes like MM/DD/YYYY)
+        parts = raw_date.strip().split("/")
+        if len(parts) >= 3:
+            return raw_date
+
+        # MM/DD only — infer year
+        try:
+            month, day = int(parts[0]), int(parts[1])
+            year = infer_year_for_date(month, day, statement_end)
+            return f"{raw_date}/{year}"
+        except (ValueError, IndexError):
+            return raw_date

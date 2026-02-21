@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -100,3 +101,31 @@ def _validate_pdf_config(account_name: str, cfg: dict) -> None:
             f"Account '{account_name}' has invalid amount_sign_convention '{convention}'. "
             f"Must be one of: {VALID_SIGN_CONVENTIONS}"
         )
+
+    # Validate optional transaction_pattern if present
+    txn_pattern = pdf_cfg.get("transaction_pattern")
+    if txn_pattern is not None:
+        try:
+            compiled = re.compile(txn_pattern)
+        except re.error as e:
+            raise ValueError(
+                f"Account '{account_name}' has invalid transaction_pattern: {e}"
+            )
+        required_groups = {"date", "description", "amount"}
+        actual_groups = set(compiled.groupindex.keys())
+        missing = required_groups - actual_groups
+        if missing:
+            raise ValueError(
+                f"Account '{account_name}' transaction_pattern missing named groups: {missing}. "
+                f"Pattern must contain (?P<date>...), (?P<description>...), (?P<amount>...)"
+            )
+
+    # Validate optional statement_period_pattern if present
+    period_pattern = pdf_cfg.get("statement_period_pattern")
+    if period_pattern is not None:
+        try:
+            re.compile(period_pattern)
+        except re.error as e:
+            raise ValueError(
+                f"Account '{account_name}' has invalid statement_period_pattern: {e}"
+            )

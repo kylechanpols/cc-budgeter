@@ -1,6 +1,7 @@
 {
   "chase_checking": {
     "bank_name": "Chase",
+    "folder_aliases": ["chase", "chase_bank"],
     "file_type": "csv",
     "csv": {
       "date_column": "Posting Date",
@@ -14,6 +15,7 @@
   },
   "bofa_savings": {
     "bank_name": "Bank of America",
+    "folder_aliases": ["bofa", "boa", "bankofamerica"],
     "file_type": "csv",
     "csv": {
       "date_column": "Date",
@@ -27,10 +29,23 @@
   },
   "amex_cc": {
     "bank_name": "American Express",
+    "folder_aliases": ["amex", "american_express"],
     "file_type": "pdf",
     "pdf": {
       "date_format": "%m/%d/%y",
       "amount_sign_convention": "positive_is_debit"
+    }
+  },
+  "synchrony_cc": {
+    "bank_name": "Synchrony Bank",
+    "folder_aliases": ["synchrony", "synchrony_bank"],
+    "file_type": "pdf",
+    "pdf": {
+      "date_format": "%m/%d/%Y",
+      "amount_sign_convention": "positive_is_debit",
+      "prefer_text_extraction": true,
+      "transaction_pattern": "^(?P<date>\\d{2}/\\d{2})\\s+\\S+\\s+(?P<description>.+?)\\s+(?P<amount>-?\\$[\\d,]+\\.\\d{2})\\s*$",
+      "statement_period_pattern": "(\\d{2}/\\d{2}/\\d{4})\\s*-\\s*(\\d{2}/\\d{2}/\\d{4})"
     }
   }
 }
