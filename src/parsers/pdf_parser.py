@@ -5,7 +5,13 @@ from pathlib import Path
 
 import pdfplumber
 
-from src.models import Transaction
+from src.constants import (
+    AMOUNT_COLUMN_CANDIDATES,
+    DATE_COLUMN_CANDIDATES,
+    DEFAULT_TXN_PATTERN,
+    DESC_COLUMN_CANDIDATES,
+)
+from src.models import ParseError, Transaction
 from src.parsers.base import BaseParser
 from src.utils.amount_utils import classify_transaction, parse_amount
 from src.utils.date_utils import (
@@ -16,21 +22,14 @@ from src.utils.date_utils import (
 
 logger = logging.getLogger(__name__)
 
-# Default regex for simple PDFs: DATE DESCRIPTION AMOUNT
-_DEFAULT_PATTERN = re.compile(
-    r"(\d{1,2}/\d{1,2}(?:/\d{2,4})?)"  # date
-    r"\s+"
-    r"(.+?)"  # description (non-greedy)
-    r"\s+"
-    r"(-?\$?[\d,]+\.\d{2})"  # amount
-    r"\s*$",  # end of line
-    re.MULTILINE,
-)
-
 
 class PdfParser(BaseParser):
+    def __init__(self) -> None:
+        self.errors: list[ParseError] = []
+
     def parse(self, file_path: Path, account_name: str, config: dict) -> list[Transaction]:
         """Parse a PDF financial statement using pdfplumber."""
+        self.errors = []
         pdf_cfg = config["pdf"]
         date_fmt = pdf_cfg["date_format"]
         sign_convention = pdf_cfg["amount_sign_convention"]
@@ -40,6 +39,8 @@ class PdfParser(BaseParser):
                 # Check if text-based
                 first_page_text = pdf.pages[0].extract_text() if pdf.pages else ""
                 if not first_page_text or len(first_page_text.strip()) < 20:
+                    # TODO: Add OCR-based extraction (e.g. pytesseract) for
+                    # scanned/image-based PDFs that have no extractable text.
                     logger.warning(
                         "File %s appears to be scanned/image-based. "
                         "Text-based extraction is not possible. Skipping.",
@@ -99,9 +100,9 @@ class PdfParser(BaseParser):
                 headers = [str(cell).strip() if cell else "" for cell in table[header_idx]]
 
                 # Find column indices
-                date_col_idx = self._find_column(headers, ["date"])
-                desc_col_idx = self._find_column(headers, ["description", "desc", "details"])
-                amount_col_idx = self._find_column(headers, ["amount", "amt"])
+                date_col_idx = self._find_column(headers, DATE_COLUMN_CANDIDATES)
+                desc_col_idx = self._find_column(headers, DESC_COLUMN_CANDIDATES)
+                amount_col_idx = self._find_column(headers, AMOUNT_COLUMN_CANDIDATES)
 
                 if date_col_idx is None or amount_col_idx is None:
                     continue
@@ -181,6 +182,13 @@ class PdfParser(BaseParser):
             logger.debug(
                 "Page %d, row %d in %s: %s", page_num, row_idx, file_path, e
             )
+            self.errors.append(ParseError(
+                source_file=file_path.name,
+                account_name=account_name,
+                error=str(e),
+                page=page_num,
+                row=row_idx,
+            ))
             return None
 
     def _extract_from_text(
@@ -207,7 +215,7 @@ class PdfParser(BaseParser):
             pattern = re.compile(custom_pattern_str, re.MULTILINE)
             use_named_groups = True
         else:
-            pattern = _DEFAULT_PATTERN
+            pattern = DEFAULT_TXN_PATTERN
             use_named_groups = False
 
         # Extract statement end date for year inference (if configured)
@@ -228,7 +236,7 @@ class PdfParser(BaseParser):
                         raw_date, raw_desc, raw_amount = match.groups()
 
                     # Infer year if date has no year component
-                    raw_date = self._maybe_add_year(raw_date, statement_end)
+                    raw_date = self._infer_year(raw_date, statement_end)
 
                     txn_date = parse_date(raw_date, date_fmt)
                     signed_amount = parse_amount(raw_amount)
@@ -245,6 +253,12 @@ class PdfParser(BaseParser):
                     ))
                 except (ValueError, KeyError) as e:
                     logger.debug("Page %d text match in %s: %s", page_num, file_path, e)
+                    self.errors.append(ParseError(
+                        source_file=file_path.name,
+                        account_name=account_name,
+                        error=str(e),
+                        page=page_num,
+                    ))
 
         return transactions
 
@@ -269,7 +283,7 @@ class PdfParser(BaseParser):
             return None
 
     @staticmethod
-    def _maybe_add_year(raw_date: str, statement_end: date_type | None) -> str:
+    def _infer_year(raw_date: str, statement_end: date_type | None) -> str:
         """If the date is MM/DD only and we have a statement end date, add the year."""
         if statement_end is None:
             return raw_date

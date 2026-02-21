@@ -19,3 +19,14 @@ class Transaction:
     source_file: str
     category: str = ""
     is_duplicate: bool = False
+
+
+@dataclass
+class ParseError:
+    """A parsing error captured during statement processing."""
+
+    source_file: str
+    account_name: str
+    error: str
+    page: int | None = None
+    row: int | None = None

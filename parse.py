@@ -28,7 +28,7 @@ def main(
     from src.config import load_config
     from src.dedup.detector import detect_duplicates
     from src.ingestion import ingest_all
-    from src.output.csv_writer import write_transactions
+    from src.output.csv_writer import write_errors, write_transactions
 
     try:
         # 1. Load config
@@ -38,7 +38,7 @@ def main(
 
         # 2. Ingest all files
         console.print(f"\n[bold]Scanning {input} for statements...[/bold]")
-        transactions = ingest_all(input, bank_config)
+        transactions, parse_errors = ingest_all(input, bank_config)
 
         if not transactions:
             console.print("\n[yellow]No transactions found. Check your input folder and config.[/yellow]")
@@ -51,11 +51,22 @@ def main(
         # 4. Write output
         write_transactions(transactions, output)
 
-        # 5. Summary
-        console.print(f"\n[bold green]Done![/bold green]")
+        # 5. Write parse errors (if any)
+        if parse_errors:
+            errors_path = output.with_suffix(".errors.csv")
+            write_errors(parse_errors, errors_path)
+
+        # 6. Summary
+        console.print("\n[bold green]Done![/bold green]")
         console.print(f"  Transactions: {len(transactions)}")
         if dup_count:
             console.print(f"  Duplicates flagged: [yellow]{dup_count}[/yellow]")
+        if parse_errors:
+            errors_path = output.with_suffix(".errors.csv")
+            console.print(
+                f"  Parse errors: [yellow]{len(parse_errors)}[/yellow]"
+                f" (see {errors_path})"
+            )
         console.print(f"  Output: {output}\n")
 
     except FileNotFoundError as e:

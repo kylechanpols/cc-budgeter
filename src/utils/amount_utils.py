@@ -28,10 +28,7 @@ def parse_amount(raw: str) -> Decimal:
     except InvalidOperation:
         raise ValueError(f"Cannot parse amount: '{raw}'")
 
-    if is_negative:
-        amount = -amount
-
-    return amount
+    return -amount if is_negative else amount
 
 
 def classify_transaction(

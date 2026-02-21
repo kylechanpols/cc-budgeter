@@ -18,18 +18,18 @@ class TestE2EPipeline:
 
     def test_full_pipeline_transaction_count(self):
         config = load_config(FIXTURES_DIR / "bank_configs.json")
-        txns = ingest_all(FIXTURES_DIR, config)
+        txns, _errors = ingest_all(FIXTURES_DIR, config)
         assert len(txns) == 24
 
     def test_full_pipeline_accounts(self):
         config = load_config(FIXTURES_DIR / "bank_configs.json")
-        txns = ingest_all(FIXTURES_DIR, config)
+        txns, _errors = ingest_all(FIXTURES_DIR, config)
         accounts = {t.account_name for t in txns}
         assert accounts == {"chase_checking", "bofa_savings", "amex_cc", "synchrony_cc"}
 
     def test_full_pipeline_dedup(self):
         config = load_config(FIXTURES_DIR / "bank_configs.json")
-        txns = ingest_all(FIXTURES_DIR, config)
+        txns, _errors = ingest_all(FIXTURES_DIR, config)
         txns = detect_duplicates(txns)
         dups = [t for t in txns if t.is_duplicate]
         assert len(dups) == 1
@@ -37,7 +37,7 @@ class TestE2EPipeline:
 
     def test_full_pipeline_output_csv(self, tmp_path):
         config = load_config(FIXTURES_DIR / "bank_configs.json")
-        txns = ingest_all(FIXTURES_DIR, config)
+        txns, _errors = ingest_all(FIXTURES_DIR, config)
         txns = detect_duplicates(txns)
 
         output_path = tmp_path / "transactions.csv"
@@ -68,7 +68,7 @@ class TestE2EPipeline:
     def test_full_pipeline_date_normalization(self, tmp_path):
         """All dates should be YYYY-MM-DD regardless of source format."""
         config = load_config(FIXTURES_DIR / "bank_configs.json")
-        txns = ingest_all(FIXTURES_DIR, config)
+        txns, _errors = ingest_all(FIXTURES_DIR, config)
 
         output_path = tmp_path / "transactions.csv"
         write_transactions(txns, output_path)
@@ -86,7 +86,7 @@ class TestE2EPipeline:
     def test_full_pipeline_amounts_positive(self, tmp_path):
         """All amounts in output should be positive."""
         config = load_config(FIXTURES_DIR / "bank_configs.json")
-        txns = ingest_all(FIXTURES_DIR, config)
+        txns, _errors = ingest_all(FIXTURES_DIR, config)
 
         output_path = tmp_path / "transactions.csv"
         write_transactions(txns, output_path)
@@ -100,7 +100,7 @@ class TestE2EPipeline:
     def test_full_pipeline_sorted_by_date(self, tmp_path):
         """Output should be sorted by date."""
         config = load_config(FIXTURES_DIR / "bank_configs.json")
-        txns = ingest_all(FIXTURES_DIR, config)
+        txns, _errors = ingest_all(FIXTURES_DIR, config)
 
         output_path = tmp_path / "transactions.csv"
         write_transactions(txns, output_path)
@@ -125,7 +125,7 @@ class TestFolderAliases:
         import shutil
         shutil.copy(src_csv, alias_dir / "chase_jan2025.csv")
 
-        txns = ingest_all(tmp_path, config)
+        txns, _errors = ingest_all(tmp_path, config)
         assert len(txns) > 0
         assert all(t.account_name == "chase_checking" for t in txns)
 

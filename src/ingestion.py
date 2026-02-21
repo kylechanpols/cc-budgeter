@@ -4,17 +4,18 @@ from pathlib import Path
 
 from rich.console import Console
 
-from src.models import Transaction
+from src.constants import SUPPORTED_EXTENSIONS
+from src.models import ParseError, Transaction
 from src.parsers import get_parser
 
 logger = logging.getLogger(__name__)
 console = Console()
 
-SUPPORTED_EXTENSIONS = {".csv", ".pdf"}
 
-
-def ingest_all(input_dir: Path, config: dict) -> list[Transaction]:
-    """Walk the input directory, dispatch files to parsers, and return all transactions.
+def ingest_all(
+    input_dir: Path, config: dict
+) -> tuple[list[Transaction], list[ParseError]]:
+    """Walk the input directory, dispatch files to parsers, return transactions and errors.
 
     Supports two layouts:
       1. Subfolder-based: statements/<account_name>/file.csv (account_name matches config key)
@@ -24,6 +25,7 @@ def ingest_all(input_dir: Path, config: dict) -> list[Transaction]:
         raise FileNotFoundError(f"Input directory not found: {input_dir}")
 
     all_transactions: list[Transaction] = []
+    all_errors: list[ParseError] = []
     files_processed = 0
     files_skipped = 0
 
@@ -53,7 +55,8 @@ def ingest_all(input_dir: Path, config: dict) -> list[Transaction]:
 
             for file_path in sorted(entry.iterdir()):
                 proc, skip = _process_file(
-                    file_path, account_name, account_config, all_transactions
+                    file_path, account_name, account_config,
+                    all_transactions, all_errors,
                 )
                 files_processed += proc
                 files_skipped += skip
@@ -76,7 +79,8 @@ def ingest_all(input_dir: Path, config: dict) -> list[Transaction]:
                 continue
 
             proc, skip = _process_file(
-                entry, account_name, account_config, all_transactions
+                entry, account_name, account_config,
+                all_transactions, all_errors,
             )
             files_processed += proc
             files_skipped += skip
@@ -87,7 +91,7 @@ def ingest_all(input_dir: Path, config: dict) -> list[Transaction]:
         f"total transactions: {len(all_transactions)}"
     )
 
-    return all_transactions
+    return all_transactions, all_errors
 
 
 def _process_file(
@@ -95,6 +99,7 @@ def _process_file(
     account_name: str,
     account_config: dict,
     all_transactions: list[Transaction],
+    all_errors: list[ParseError],
 ) -> tuple[int, int]:
     """Parse a single file. Returns (files_processed, files_skipped)."""
     if not file_path.is_file():
@@ -111,6 +116,9 @@ def _process_file(
         parser = get_parser(file_type)
         txns = parser.parse(file_path, account_name, account_config)
         all_transactions.extend(txns)
+        # Collect any row-level parse errors from the parser
+        if hasattr(parser, "errors") and parser.errors:
+            all_errors.extend(parser.errors)
         console.print(
             f"  Parsed [bold]{file_path.name}[/bold] "
             f"({account_name}): {len(txns)} transactions"
@@ -118,6 +126,11 @@ def _process_file(
         return 1, 0
     except Exception as e:
         console.print(f"  [red]Error parsing {file_path.name}: {e}[/red]")
+        all_errors.append(ParseError(
+            source_file=file_path.name,
+            account_name=account_name,
+            error=str(e),
+        ))
         return 0, 1
 
 
@@ -171,12 +184,38 @@ def _detect_config(
             )
             return best_match
 
-    # For PDFs or unmatched CSVs, try the first config with matching file_type
+    # For PDFs: try each matching config and pick the one that extracts
+    # the most transactions (handles multiple PDF bank profiles).
+    if file_type == "pdf":
+        best_match = None
+        best_count = -1
+        for account_name, acfg in config.items():
+            if acfg.get("file_type") != "pdf":
+                continue
+            try:
+                parser = get_parser("pdf")
+                txns = parser.parse(file_path, account_name, acfg)
+                if len(txns) > best_count:
+                    best_count = len(txns)
+                    best_match = (account_name, acfg)
+            except Exception:
+                continue
+
+        if best_match and best_count > 0:
+            console.print(
+                f"  Auto-detected [bold]{file_path.name}[/bold] as "
+                f"[cyan]{best_match[0]}[/cyan] "
+                f"({best_count} transactions extracted)"
+            )
+            return best_match
+
+    # Fallback: first config with matching file_type
     for account_name, acfg in config.items():
         if acfg.get("file_type") == file_type:
             console.print(
                 f"  Using [cyan]{account_name}[/cyan] config for "
-                f"[bold]{file_path.name}[/bold] (first matching {file_type} profile)"
+                f"[bold]{file_path.name}[/bold] "
+                f"(first matching {file_type} profile)"
             )
             return account_name, acfg
 

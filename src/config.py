@@ -3,17 +3,17 @@ import logging
 import re
 from pathlib import Path
 
+from src.constants import (
+    REQUIRED_CSV_KEYS,
+    REQUIRED_CSV_SEPARATE,
+    REQUIRED_CSV_SINGLE_AMOUNT,
+    REQUIRED_PDF_KEYS,
+    REQUIRED_TOP_KEYS,
+    VALID_FILE_TYPES,
+    VALID_SIGN_CONVENTIONS,
+)
+
 logger = logging.getLogger(__name__)
-
-REQUIRED_TOP_KEYS = {"bank_name", "file_type"}
-VALID_FILE_TYPES = {"csv", "pdf"}
-VALID_SIGN_CONVENTIONS = {"negative_is_debit", "positive_is_debit", "separate_columns"}
-
-REQUIRED_CSV_KEYS = {"date_column", "description_column", "date_format", "amount_sign_convention"}
-REQUIRED_CSV_SINGLE_AMOUNT = {"amount_column"}
-REQUIRED_CSV_SEPARATE = {"debit_column", "credit_column"}
-
-REQUIRED_PDF_KEYS = {"date_format", "amount_sign_convention"}
 
 
 def load_config(config_path: Path) -> dict:
